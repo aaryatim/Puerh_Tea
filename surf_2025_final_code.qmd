@@ -1,0 +1,627 @@
+---
+title: "surf_2025"
+format: pdf
+editor: visual
+---
+
+```{r}
+#Loading libraries
+# Setup
+library(dplyr); library(purrr); library(broom); library(ggplot2)
+library(tidyr); library(stringr); library(sandwich); library(lmtest)
+library(tibble); library(pheatmap); library(car); library(mgcv)
+
+# ---- Helpers reused everywhere ----
+has_enough_variation <- function(d) {
+  nrow(d) >= 10 &&
+    dplyr::n_distinct(d$type)    >= 2 &&
+    dplyr::n_distinct(d$solvent) >= 2 &&
+    dplyr::n_distinct(d$age)     >= 2
+}
+
+screen_influence <- function(d) {
+  d$log_abundance <- log(d$abundance)
+  lm_tmp <- try(lm(log_abundance ~ age + type + solvent, data = d), silent = TRUE)
+  if (!inherits(lm_tmp, "try-error")) {
+    cd <- cooks.distance(lm_tmp)
+    d  <- d[cd < (4 / nrow(d)), , drop = FALSE]  # drop highly influential rows
+  }
+  d
+}
+
+# Forest plot generator (parameterized)
+forest_top <- function(results_tbl, term_pattern, n = 10, ttl, ylab, sig_color = "red") {
+  dat <- results_tbl %>%
+    dplyr::filter(grepl(term_pattern, term)) %>%
+    dplyr::arrange(fdr_pvalue) %>%
+    dplyr::slice_head(n = n) %>%
+    dplyr::mutate(Compound = factor(Compound, levels = Compound))
+  ggplot(dat, aes(x = Compound, y = fold_est,
+                  ymin = fold_ci_low, ymax = fold_ci_high,
+                  color = fdr_pvalue < 0.05)) +
+    geom_pointrange() +
+    geom_hline(yintercept = 1, linetype = "dashed", color = "gray40") +
+    coord_flip() +
+    scale_color_manual(values = c("TRUE" = sig_color, "FALSE" = "black")) +
+    labs(title = ttl, x = "Compound", y = ylab, color = "FDR < 0.05") +
+    theme_minimal()
+}
+
+# Load and generate
+
+
+df_raw <- read.csv("tidy_ms_peak_table_copy.csv", stringsAsFactors = FALSE) 
+df <-  df_raw %>% tidyr::drop_na(abundance, year, type, solvent) %>%
+  mutate(
+    year      = as.numeric(year),
+    abundance = as.numeric(abundance),
+    type      = trimws(type),
+    solvent   = trimws(solvent),
+    type      = na_if(type, "NA"),
+    solvent   = na_if(solvent, "NA"),
+    type      = factor(type),
+    solvent   = factor(solvent),
+    age       = 2025 - year
+  ) %>%
+  filter(is.finite(abundance), abundance > 0)
+
+# Set reference levels BEFORE modeling
+if ("Raw Puerh" %in% levels(df$type))    df$type    <- relevel(df$type, ref = "Raw Puerh")
+if ("H2O" %in% levels(df$solvent))       df$solvent <- relevel(df$solvent, ref = "H2O")
+
+```
+
+```{r}
+# EDA-Exploratory Data Analysis
+
+# Distribution of abundance (log scale helps with skewness)
+ggplot(df, aes(x = log(abundance))) +
+  geom_histogram(bins = 30) +
+  theme_minimal()
+
+# Abundance vs. age
+ggplot(df, aes(x = age, y = abundance)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "gam", se = TRUE) +
+  scale_y_log10() +
+  theme_minimal()
+
+# Boxplots by type and solvent
+ggplot(df, aes(x = type, y = abundance, fill = solvent)) +
+  geom_boxplot() +
+  scale_y_log10() +
+  theme_minimal()
+
+# Group summary
+df %>%
+  group_by(type, solvent) %>%
+  summarise(mean_abundance = mean(abundance), median_abundance = median(abundance), n = n(), .groups = "drop")
+
+```
+
+Global models & diagnostics
+
+```{r}
+# Linear log model
+model_lm <- lm(log(abundance) ~ age + type + solvent, data = df) 
+
+# Gamma GLM with log link (compare AIC)
+model_gamma <- glm(abundance ~ age + type + solvent, family = Gamma(link = "log"), data = df)
+AIC(model_lm, model_gamma)
+
+#Residual Plot
+plot(model_lm$fitted.values, resid(model_lm),
+     xlab = "Fitted values", ylab = "Residuals",
+     main = "Residuals vs Fitted (log-linear)")
+abline(h = 0, col = "red")
+
+
+# Heteroskedasticity test
+bptest(model_lm)
+
+# Full log-linear with summary, VIF, and diagnostics plots
+model_full <- model_lm
+summary(model_full)
+vif(model_full)
+par(mfrow = c(2,2)); plot(model_full); par(mfrow = c(1,1))
+
+# Influence metrics
+cooksd <- cooks.distance(model_full)
+plot(cooksd, pch = 20, col = "black",
+     main = "Cook's Distance for Influential Observations",
+     ylab = "Cook's distance")
+abline(h = 4/length(cooksd), col = "red", lty = 2)
+
+
+# Studentized residual & leverage flags
+res <- rstudent(model_full)
+lev <- hatvalues(model_full)
+problem_points <- which(abs(res) > 3 & lev > 2 * mean(lev)) # consider cooks distance vs this, figure it out cuz this oen right nwo doesnt use cook distance 
+
+# Cleaned model (for sensitivity)
+df_clean <- df[-problem_points, , drop = FALSE]
+model_clean <- lm(log(abundance) ~ age + type + solvent, data = df_clean)
+list(original = summary(model_full)$coef,
+     cleaned  = summary(model_clean)$coef)
+
+# R-squareds and CIs # do this using mdoel_clean not model_full
+c(summary(model_full)$r.squared, summary(model_full)$adj.r.squared)
+confint(model_full, level = 0.95)
+
+```
+
+Now we start our per compound fitter
+
+```{r}
+
+# Per-compound linear log model
+
+fit_one_compound <- function(d) {
+  if (!has_enough_variation(d)) return(NULL)
+  d <- screen_influence(d)
+  if (!has_enough_variation(d)) return(NULL)
+
+  fit <- try(lm(log_abundance ~ age + type + solvent, data = d), silent = TRUE)
+  if (inherits(fit, "try-error")) return(NULL)
+
+  ct <- coef(summary(fit))
+  tibble(
+    term      = rownames(ct),
+    estimate  = ct[, "Estimate"],
+    std.error = ct[, "Std. Error"],
+    statistic = ct[, "t value"],
+    p.value   = ct[, "Pr(>|t|)"]
+  )
+}
+  
+# number of observations left
+# Re-run the filtering to count
+obs_count <- df %>%
+  group_by(Compound) %>%
+  group_map(~{
+    d <- .x
+    if (!has_enough_variation(d)) return(NULL)
+    d <- screen_influence(d)
+    if (!has_enough_variation(d)) return(NULL)
+    tibble(Compound = .y$Compound, n_obs = nrow(d))
+  }) %>%
+  bind_rows()
+
+cat("Total observations after all filtering:", sum(obs_count$n_obs), "\n")
+cat("Mean observations per compound:", mean(obs_count$n_obs), "\n")
+print(obs_count)
+
+# Per compound FDR 
+
+# Build `results` by fitting each compound
+results <- df %>%
+  dplyr::group_by(Compound) %>%
+  dplyr::group_map(~{
+    res <- fit_one_compound(.x)
+    if (is.null(res)) return(NULL)
+    dplyr::mutate(res, Compound = .y$Compound)
+  }, .keep = TRUE) %>%
+  dplyr::bind_rows()
+  
+results <- results %>%
+  dplyr::group_by(Compound) %>%
+  dplyr::mutate(
+    fdr_pvalue = p.adjust(p.value, method = "BH")  # per-compound BH/FDR
+  ) %>%
+  dplyr::ungroup()
+
+# The rest can stay the same, now referencing fdr_pvalue (which is per-compound)
+raw_sig <- results %>% dplyr::filter(p.value < 0.05)
+fdr_sig <- results %>% dplyr::filter(fdr_pvalue < 0.05)
+
+both_sig <- results %>%
+  dplyr::group_by(Compound) %>%
+  dplyr::filter(any(p.value < 0.05) & any(fdr_pvalue < 0.05)) %>%
+  dplyr::ungroup()
+
+lost_after_fdr <- setdiff(unique(raw_sig$Compound), unique(fdr_sig$Compound))
+cat("Number of compounds significant in raw but not in per-compound FDR: ",
+    length(lost_after_fdr), "\n", sep = "")
+
+# Mean abundance summaries (unchanged)
+avg_abundance_all <- df %>%
+  dplyr::group_by(Compound) %>%
+  dplyr::summarise(mean_abundance = mean(abundance, na.rm = TRUE), .groups = "drop")
+
+fdr_compounds <- unique(fdr_sig$Compound)
+avg_abundance_fdr <- avg_abundance_all %>% filter(Compound %in% fdr_compounds)
+
+# Histogram (all)
+ggplot(avg_abundance_all, aes(x = log10(mean_abundance))) +
+  geom_histogram(binwidth = 0.2, fill = "gray", color = "black") +
+  labs(title = "All Compounds", x = "log10(Mean Abundance)", y = "Count") +
+  theme_minimal()
+
+
+
+# ===============================
+# 7. Pairwise KS tests across tea types
+tea_types <- sort(unique(df$type))
+combinations <- combn(tea_types, 2, simplify = FALSE)
+
+ks_results <- map_df(combinations, function(pair) {
+  g1 <- log10(df$abundance[df$type == pair[1]])
+  g2 <- log10(df$abundance[df$type == pair[2]])
+  g1 <- g1[is.finite(g1)]; g2 <- g2[is.finite(g2)]
+  tr <- suppressWarnings(ks.test(g1, g2))  # silence tie warnings
+  tibble(Tea_1 = pair[1], Tea_2 = pair[2],
+         D_statistic = unname(tr$statistic),
+         p_value = unname(tr$p.value))
+}) |>
+  mutate(fdr_pvalue = p.adjust(p_value, method = "BH")) |>
+  arrange(p_value)
+
+cat("\nKS tests (pairwise tea types), sorted by raw p-value:\n")
+print(ks_results)
+
+
+
+
+```
+
+```{r}
+# Visualizations for FDR corrected set ONLY
+# Keep only FDR-significant compounds
+df_fdr <- df %>% filter(Compound %in% fdr_compounds)
+
+# Histogram of mean abundance (FDR compounds)
+ggplot(avg_abundance_fdr, aes(x = log10(mean_abundance))) +
+  geom_histogram(binwidth = 0.2, fill = "darkgray", color = "black") +
+  labs(title = "Histogram of log10(Mean Abundance) - FDR-Significant Compounds",
+       x = "log10(Mean Abundance)", y = "Count") +
+  theme_minimal()
+
+# Boxplots by type and solvent (FDR compounds)
+ggplot(df_fdr, aes(x = type, y = log10(abundance), fill = type)) +
+  geom_boxplot(outlier.alpha = 0.3) +
+  labs(title = "Distribution of log10(Abundance) by Tea Type (FDR-Significant)",
+       y = "log10(Abundance)") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "none")
+
+ggplot(df_fdr, aes(x = solvent, y = log10(abundance), fill = solvent)) +
+  geom_boxplot(outlier.alpha = 0.3) +
+  labs(title = "Distribution of log10(Abundance) by Solvent (FDR-Significant)",
+       y = "log10(Abundance)") +
+  theme_minimal()
+
+# Scatter: log10 abundance vs age
+ggplot(df_fdr, aes(x = age, y = log10(abundance), color = type)) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(title = "log10(Abundance) vs Age (FDR-Significant Compounds)") +
+  theme_minimal()
+
+# Heatmap of per-compound coefficients (FDR only)
+heatmap_data <- fdr_sig %>%
+  select(Compound, term, estimate) %>%
+  tidyr::pivot_wider(names_from = term, values_from = estimate, values_fill = 0) %>%
+  tibble::column_to_rownames("Compound")
+
+pheatmap::pheatmap(heatmap_data, scale = "row",
+                   main = "Per-compound Estimates (FDR-Significant)",
+                   fontsize_row = 6)
+
+
+```
+
+```{r}
+#Confidence Intervals 
+## ==== add Wald CIs (per-term, per-compound) ====
+# Ensure we operate on a named object
+results_1 <- results
+
+# Wald 95% CI on link scale + fold-change conversion
+alpha <- 0.05
+zcrit  <- qnorm(1 - alpha/2)
+
+results_1 <- results_1 %>%
+  mutate(
+    ci_low_link  = estimate - zcrit * std.error,
+    ci_high_link = estimate + zcrit * std.error,
+    fold_est     = exp(estimate),
+    fold_ci_low  = exp(ci_low_link),
+    fold_ci_high = exp(ci_high_link)
+  )
+
+# Forest plots (top 10 by smallest FDR p-value)
+forest_top(results_1, "^age$",    10, "Top 10: Age Effect (95% CI)",           "Fold-change per year",       "red")
+forest_top(results_1, "^solvent", 10, "Top 10: Solvent Effect (95% CI)",       "Fold-change",                "blue")
+forest_top(results_1, "^type",    10, "Top 10: Tea Type Effects (95% CI)",     "Fold-change vs Raw Puerh",   "darkgreen")
+
+```
+
+```{r}
+## ==== Forest plot: top 10 compounds for a predictor ====
+
+# Choose predictor & top-N
+PREDICTOR_OF_INTEREST <- "age"   # "age" | "solvent" | "type"
+TOP_N <- 10
+PDF_FILE <- "compound_plots_topN.pdf"
+PAGE_WIDTH  <- 8.5
+PAGE_HEIGHT <- 6.0
+
+top_compounds <- results_1 %>%
+  filter(term == PREDICTOR_OF_INTEREST | grepl(paste0("^", PREDICTOR_OF_INTEREST), term)) %>%
+  arrange(fdr_pvalue) %>%
+  slice_head(n = TOP_N) %>%
+  pull(Compound) %>%
+  unique()
+
+stopifnot(length(top_compounds) > 0)
+
+make_pred_df <- function(d) {
+  fit <- try(glm(abundance ~ age + type + solvent, family = Gamma(link = "log"), data = d), silent = TRUE)
+  if (inherits(fit, "try-error")) return(NULL)
+
+  age_seq <- seq(min(d$age, na.rm = TRUE), max(d$age, na.rm = TRUE), length.out = 100)
+  grid <- tidyr::expand_grid(
+    age = age_seq,
+    type = levels(d$type),
+    solvent = levels(d$solvent)
+  )
+  present <- d %>% distinct(type, solvent)
+  grid <- inner_join(grid, present, by = c("type", "solvent"))
+
+  pr <- predict(fit, newdata = grid, type = "link", se.fit = TRUE)
+  grid$fit_link   <- pr$fit
+  grid$se_link    <- pr$se.fit
+  grid$fit_resp   <- exp(grid$fit_link)
+  grid$lower_resp <- exp(grid$fit_link - 1.96 * grid$se_link)
+  grid$upper_resp <- exp(grid$fit_link + 1.96 * grid$se_link)
+  grid
+}
+
+pdf(PDF_FILE, width = PAGE_WIDTH, height = PAGE_HEIGHT)
+for (cmp in top_compounds) {
+  d <- df %>% filter(Compound == cmp)
+  if (!has_enough_variation(d)) next
+  d <- screen_influence(d)
+  if (!has_enough_variation(d)) next
+  d$type <- droplevels(d$type); d$solvent <- droplevels(d$solvent)
+
+  pred_df <- make_pred_df(d)
+  if (is.null(pred_df) || nrow(pred_df) == 0) next
+
+  p <- ggplot() +
+    geom_ribbon(data = pred_df, aes(x = age, ymin = lower_resp, ymax = upper_resp, fill = type), alpha = 0.25) +
+    geom_line(data = pred_df, aes(x = age, y = fit_resp, color = type), linewidth = 1) +
+    geom_point(data = d, aes(x = age, y = abundance, color = type), alpha = 0.6, size = 1.4) +
+    facet_wrap(~ solvent, scales = "free_y") +
+    labs(title = paste0("Compound: ", cmp, "  |  Model: Gamma(log)  |  N = ", nrow(d)),
+         x = "Age (years since production)", y = "Abundance (response scale)",
+         color = "Tea type", fill = "Tea type") +
+    theme_minimal() +
+    theme(legend.position = "bottom", plot.title = element_text(face = "bold"))
+  print(p)
+}
+dev.off()
+cat("Saved multi-page PDF to: ", normalizePath(PDF_FILE), "\n")
+
+
+```
+
+```{r}
+# Gamma(log) vs Log-normal cross-check
+# Select compounds to audit: top by FDR for 'age'
+TOP_FDR <- 5
+compounds_to_check <- results_1 %>%
+  filter(term == "age") %>%
+  arrange(fdr_pvalue) %>%
+  slice_head(n = TOP_FDR) %>%
+  pull(Compound) %>%
+  unique()
+
+fit_gammalog <- function(cmp) {
+  d <- df %>% filter(Compound == cmp)
+  if (!has_enough_variation(d)) return(NULL)
+  d <- screen_influence(d)
+  if (!has_enough_variation(d)) return(NULL)
+  d$type <- droplevels(d$type); d$solvent <- droplevels(d$solvent)
+
+  # Gamma GLM
+  fit_g <- try(glm(abundance ~ age + type + solvent, family = Gamma(link = "log"), data = d), silent = TRUE)
+  if (inherits(fit_g, "try-error")) return(NULL)
+  summ_g <- summary(fit_g)$coefficients
+  out_g  <- tibble(
+    term = rownames(summ_g),
+    estimate_link = summ_g[, "Estimate"],
+    se_link       = summ_g[, "Std. Error"],
+    statistic     = if ("z value" %in% colnames(summ_g)) summ_g[, "z value"] else summ_g[, "t value"],
+    p_value       = if ("Pr(>|z|)" %in% colnames(summ_g)) summ_g[, "Pr(>|z|)"] else summ_g[, "Pr(>|t|)"],
+    model         = "Gamma"
+  )
+
+  # Log-normal LM on log(abundance)
+  fit_l <- try(lm(log(abundance) ~ age + type + solvent, data = d), silent = TRUE)
+  if (inherits(fit_l, "try-error")) return(NULL)
+  summ_l <- summary(fit_l)$coefficients
+  out_l  <- tibble(
+    term = rownames(summ_l),
+    estimate_link = summ_l[, "Estimate"],
+    se_link       = summ_l[, "Std. Error"],
+    statistic     = summ_l[, "t value"],
+    p_value       = summ_l[, "Pr(>|t|)"],
+    model         = "LogNorm"
+  )
+
+  bind_rows(out_g, out_l) %>% mutate(Compound = cmp)
+}
+
+cmp_results <- compounds_to_check %>% map(fit_gammalog) %>% compact() %>% bind_rows()
+stopifnot(nrow(cmp_results) > 0)
+
+# Wide comparison & agreement
+cmp_wide <- cmp_results %>%
+  select(Compound, term, model, estimate_link, se_link, p_value) %>%
+  pivot_wider(id_cols = c(Compound, term),
+              names_from = model,
+              values_from = c(estimate_link, se_link, p_value),
+              names_sep = "_") %>%
+  arrange(Compound, term)
+print(cmp_wide)
+
+agree_tbl <- cmp_results %>%
+  select(Compound, term, model, estimate_link, p_value) %>%
+  pivot_wider(names_from = model,
+              values_from = c(estimate_link, p_value),
+              names_sep = "_") %>%
+  mutate(
+    same_sign   = sign(estimate_link_Gamma) == sign(estimate_link_LogNorm),
+    both_sig_05 = (p_value_Gamma < 0.05) & (p_value_LogNorm < 0.05)
+  )
+
+cat("\n== Consistency summary across audited compounds ==\n")
+cat("Sign agreement (%): ", round(mean(agree_tbl$same_sign,   na.rm = TRUE) * 100, 1), "\n", sep = "")
+cat("Both models significant at 0.05 (%): ", round(mean(agree_tbl$both_sig_05, na.rm = TRUE) * 100, 1), "\n", sep = "")
+
+# Scatter comparison
+ggplot(agree_tbl,
+       aes(x = estimate_link_LogNorm, y = estimate_link_Gamma, color = both_sig_05)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+geom_point(alpha = 0.7) +
+  facet_wrap(~ term, scales = "free") +
+  labs(title = "Coefficient comparison: Gamma(log) vs Log-normal",
+       x = "Log-normal estimate (log scale)",
+       y = "Gamma GLM estimate (log link)",
+       color = "Both p<0.05") +
+  theme_minimal()
+
+```
+
+Additional interaction test
+
+```{r}
+# ===== Per-compound interaction models =====
+# Fits base:       log_abundance ~ age + type + solvent
+# Fits interaction:                ~ age*type + age*solvent + solvent + type (age*.. includes mains)
+# Returns: coefficient table (interaction model) + block p-value for added interactions
+
+fit_one_compound_interact <- function(d) {
+  if (!has_enough_variation(d)) return(NULL)
+  d <- screen_influence(d)
+  if (!has_enough_variation(d)) return(NULL)
+
+  # Ensure factors are clean
+  d$type    <- droplevels(d$type)
+  d$solvent <- droplevels(d$solvent)
+
+  # Base & interaction formulas
+  f_base  <- log_abundance ~ age + type + solvent
+  f_int   <- log_abundance ~ age*type + age*solvent + type + solvent
+
+  # Fit models
+  m_base <- try(lm(f_base, data = d), silent = TRUE)
+  if (inherits(m_base, "try-error")) return(NULL)
+
+  m_int  <- try(lm(f_int,  data = d), silent = TRUE)
+  if (inherits(m_int,  "try-error")) return(NULL)
+
+  # Coef table (interaction model)
+  ct <- coef(summary(m_int))
+  coef_tbl <- tibble::tibble(
+    term      = rownames(ct),
+    estimate  = ct[, "Estimate"],
+    std.error = ct[, "Std. Error"],
+    statistic = ct[, "t value"],
+    p.value   = ct[, "Pr(>|t|)"]
+  )
+
+  # Block test: do the interactions (age×type, age×solvent) help jointly?
+  an <- anova(m_base, m_int)  # nested F test
+  p_block <- tryCatch({ an$`Pr(>F)`[2] }, error = function(e) NA_real_)
+
+  list(coef_tbl = coef_tbl, p_block = p_block, n = nrow(d))
+}
+
+# ---- Run across compounds ----
+results_interact <- df %>%
+  dplyr::group_by(Compound) %>%
+  dplyr::group_map(~{
+    out <- fit_one_compound_interact(.x)
+    if (is.null(out)) return(NULL)
+    dplyr::mutate(out$coef_tbl,
+                  Compound     = .y$Compound,
+                  n_obs        = out$n,
+                  interaction_block_p = out$p_block)
+  }, .keep = TRUE) %>%
+  dplyr::bind_rows()
+
+# ===========================================
+# Show ONLY significant INTERACTION coefficients (per-compound FDR)
+# ===========================================
+
+# Keep interaction rows (terms with a colon), do BH FDR within each compound,
+# then print only those with FDR < 0.05.
+interact_sig <- results_interact %>%
+  dplyr::filter(grepl(":", term)) %>%                     # interaction terms only
+  dplyr::group_by(Compound) %>%
+  dplyr::mutate(fdr_pvalue = p.adjust(p.value, method = "BH")) %>%  # per-compound FDR
+  dplyr::ungroup() %>%
+  dplyr::filter(fdr_pvalue < 0.05) %>%                    # keep significant interactions
+  dplyr::arrange(Compound, fdr_pvalue) %>%
+  dplyr::select(Compound, term, estimate, std.error, statistic, p.value, fdr_pvalue, n_obs)
+
+if (nrow(interact_sig) == 0) {
+  cat("No interaction coefficients are significant at per-compound FDR < 0.05.\n")
+} else {
+  print(interact_sig, n = Inf)
+}
+
+# Flag compounds where the interaction block test is significant
+block_tests_sig <- results_interact %>%
+  dplyr::distinct(Compound, interaction_block_p) %>%
+  dplyr::mutate(block_fdr = p.adjust(interaction_block_p, method = "BH")) %>%
+  dplyr::filter(block_fdr < 0.05) %>%
+  dplyr::arrange(block_fdr)
+
+print(block_tests_sig)
+
+```
+
+```{r}
+max(df$year)
+```
+
+```{r}
+# Confidence Interval
+# Add confidence intervals to results
+alpha <- 0.05
+zcrit <- qnorm(1 - alpha/2)  # approximately 1.96
+
+results <- results %>%
+  mutate(
+    ci_low_link  = estimate - zcrit * std.error,      # Lower CI on log scale
+    ci_high_link = estimate + zcrit * std.error,      # Upper CI on log scale
+    fold_est     = exp(estimate),                     # Fold-change estimate
+    fold_ci_low  = exp(ci_low_link),                  # Lower CI as fold-change
+    fold_ci_high = exp(ci_high_link)                  # Upper CI as fold-change
+  )
+
+# View results with confidence intervals
+ci_table <- results %>%
+  select(Compound, term, estimate, fold_est, fold_ci_low, fold_ci_high, 
+         p.value, fdr_pvalue) %>%
+  mutate(
+    `95% CI` = paste0("[", round(fold_ci_low, 3), ", ", round(fold_ci_high, 3), "]")
+  )
+
+print(ci_table)
+
+# Or just for significant results
+ci_table_sig <- results %>%
+  filter(fdr_pvalue < 0.05) %>%
+  select(Compound, term, fold_est, fold_ci_low, fold_ci_high, fdr_pvalue) %>%
+  arrange(fdr_pvalue)
+
+print(ci_table_sig)
+
+# Save to CSV
+write.csv(ci_table, "results_with_CI.csv", row.names = FALSE)
+```
