@@ -24,7 +24,11 @@ screen_influence <- function(d) {
   lm_tmp <- try(lm(log_abundance ~ age + type + solvent, data = d), silent = TRUE)
   if (!inherits(lm_tmp, "try-error")) {
     cd <- cooks.distance(lm_tmp)
-    d  <- d[cd < (4 / nrow(d)), , drop = FALSE]  # drop highly influential rows
+    # Get the rows that were actually used in the model
+    model_rows <- as.numeric(names(cd))  # row indices from model
+    # Filter d to only those rows, then apply Cook's distance filter
+    d <- d[model_rows, , drop = FALSE]
+    d <- d[cd < (4 / length(cd)), , drop = FALSE]  # use length(cd) instead of nrow(d)
   }
   d
 }
@@ -50,7 +54,7 @@ forest_top <- function(results_tbl, term_pattern, n = 10, ttl, ylab, sig_color =
 # Load and generate
 
 
-df_raw <- read.csv("tidy_ms_peak_table_copy.csv", stringsAsFactors = FALSE) 
+df_raw <- read.csv("tidy_ms_peak_table.csv", stringsAsFactors = FALSE) 
 df <-  df_raw %>% tidyr::drop_na(abundance, year, type, solvent) %>%
   mutate(
     year      = as.numeric(year),
@@ -66,7 +70,7 @@ df <-  df_raw %>% tidyr::drop_na(abundance, year, type, solvent) %>%
   filter(is.finite(abundance), abundance > 0)
 
 # Set reference levels BEFORE modeling
-if ("Raw Puerh" %in% levels(df$type))    df$type    <- relevel(df$type, ref = "Raw Puerh")
+if ("Green" %in% levels(df$type))    df$type    <- relevel(df$type, ref = "Green")
 if ("H2O" %in% levels(df$solvent))       df$solvent <- relevel(df$solvent, ref = "H2O")
 
 ```
@@ -118,6 +122,9 @@ abline(h = 0, col = "red")
 
 # Heteroskedasticity test
 bptest(model_lm)
+
+#| fig-width: 10
+#| fig-height: 8
 
 # Full log-linear with summary, VIF, and diagnostics plots
 model_full <- model_lm
@@ -259,9 +266,6 @@ ks_results <- map_df(combinations, function(pair) {
 cat("\nKS tests (pairwise tea types), sorted by raw p-value:\n")
 print(ks_results)
 
-
-
-
 ```
 
 ```{r}
@@ -333,7 +337,7 @@ results_1 <- results_1 %>%
 # Forest plots (top 10 by smallest FDR p-value)
 forest_top(results_1, "^age$",    10, "Top 10: Age Effect (95% CI)",           "Fold-change per year",       "red")
 forest_top(results_1, "^solvent", 10, "Top 10: Solvent Effect (95% CI)",       "Fold-change",                "blue")
-forest_top(results_1, "^type",    10, "Top 10: Tea Type Effects (95% CI)",     "Fold-change vs Raw Puerh",   "darkgreen")
+forest_top(results_1, "^type",    10, "Top 10: Tea Type Effects (95% CI)",     "Fold-change vs Green",   "darkgreen")
 
 ```
 

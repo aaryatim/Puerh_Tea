@@ -1,0 +1,76 @@
+Sample_Code,Organism,Biological_Group,Extract_Notes,Brand/Source,Mountain,Type,Year,Recipe No.,Serial No.,Storage,Notes
+1_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Longrun,,Ripe Puerh,2006,826,1,Dry,
+2_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,Yiwu,Raw Puerh,2012,,2,Dry,
+3_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,,Raw Puerh,2016,816,3,Dry,Numbered Recipe
+4_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,,Raw Puerh,2013,816,4,Dry,Numbered Recipe
+5_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,Bing Dao,Raw Puerh,2018,,5,Dry,
+6_Black_MeOH,,Black_MeOH,,Longrun,Somewhere Yunnan,Black,2018,,6,Dry,
+7_Green_MeOH,,Green_MeOH,,Longrun,Somewhere Yunnan,Green,2023,,7,Dry,
+8_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,,Raw Puerh,2018,Dragon Print,8,Dry,Brand Name Recipe
+9_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Longrun,,Ripe Puerh,2022,Da Li,9,Dry,Brand Name Recipe
+10_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Longrun,,Ripe Puerh,2007,Ru Yi,10,Dry,Brand Name Recipe
+11_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Longrun,,Ripe Puerh,2017,Da Shi,11,Dry,White parts are paper
+12_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Longrun,,Ripe Puerh,2014,Tou Dao Shui,12,Dry,Brand Name Recipe
+13_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,Kun Lu,Raw Puerh,2020,,13,Dry,
+14_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Longrun,,Ripe Puerh,2018,Dragon Print,14,Dry,
+15_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,,Raw Puerh,2007,Chu Lan,15,Dry,
+16_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,,Raw Puerh,2006,Zang Xiang,16,Dry,
+17_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,,Raw Puerh,2023,Chun Hui,17,Dry,
+18_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Longrun,,Raw Puerh,2020,Xiang Zhu Qing,18,Dry,
+19_unk_MeOH,,unk_MeOH,,Longrun,,unk,2005,Ru Yi,19,Dry,
+20_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Longrun,,Ripe Puerh,2013,Chun Hui,20,Dry,
+21_Green_MeOH,,Green_MeOH,,Longrun,Somewhere Yunnan,Green,2020,Qing Xue,21,Dry,
+22_Black_MeOH,,Black_MeOH,,Longrun,LongRun,Black,2023,,22,Dry,Year unknown
+23_Red_tea_MeOH,,Red_tea_MeOH,,Nan Nuo,Nan Nuo,Red,2023,,23,Dry/Humid/idk,Locally sourced
+24_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Nan Nuo,Nan Nuo,Raw Puerh,2024,,24,Dry/Humid/idk,Locally sourced
+25_White_MeOH,,White_MeOH,,Nan Nuo,Nan Nuo,White,2024,,25,Dry/Humid/idk,Locally sourced
+26_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Dad,Menghai,Ripe Puerh,2013,,26,Dry,
+27_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Dad,Menghai,Raw Puerh,2019,,27,Dry,
+28_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Dad,Bing Dao,Raw Puerh,2016,,28,Dry,Expensive
+29_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,Dad,,Ripe Puerh,2006,,29,Dry,Location unknown
+30_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Dad,Xi Gui,Raw Puerh,2020,,30,Dry,
+31_Yan_Cha_MeOH,,Yan_Cha_MeOH,,Dad,Wu Yi,Yan Cha,2009,,31,Dry,
+32_Yan_Cha_MeOH,,Yan_Cha_MeOH,,Dad,Dan Cong,Yan Cha,2023,,32,Dry,
+33_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Dad,,Raw Puerh,2018,,33,Dry,
+34_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Dad,Yiwu,Raw Puerh,2007,,34,Dry,
+35_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Dad,Bada,Raw Puerh,2014,,35,Dry,
+36_Raw_Puerh_MeOH,,Raw_Puerh_MeOH,,Dad,unk,Raw Puerh,2004,proust,36,Dry,
+37_Ripe_Puerh_MeOH,,Ripe_Puerh_MeOH,,unk,unk,Ripe Puerh,unk,unk,37,Dry,
+blank,,Blanks,,,,,,,,,
+1_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Longrun,,Ripe Puerh,2006,826,1,Dry,
+2_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,Yiwu,Raw Puerh,2012,,2,Dry,
+3_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,,Raw Puerh,2016,816,3,Dry,Numbered Recipe
+4_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,,Raw Puerh,2013,816,4,Dry,Numbered Recipe
+5_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,Bing Dao,Raw Puerh,2018,,5,Dry,
+6_Black_H2O,,Black_H2O,,Longrun,Somewhere Yunnan,Black,2018,,6,Dry,
+7_Green_H2O,,Green_H2O,,Longrun,Somewhere Yunnan,Green,2023,,7,Dry,
+8_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,,Raw Puerh,2018,Dragon Print,8,Dry,Brand Name Recipe
+9_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Longrun,,Ripe Puerh,2022,Da Li,9,Dry,Brand Name Recipe
+10_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Longrun,,Ripe Puerh,2007,Ru Yi,10,Dry,Brand Name Recipe
+11_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Longrun,,Ripe Puerh,2017,Da Shi,11,Dry,White parts are paper
+12_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Longrun,,Ripe Puerh,2014,Tou Dao Shui,12,Dry,Brand Name Recipe
+13_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,Kun Lu,Raw Puerh,2020,,13,Dry,
+14_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Longrun,,Ripe Puerh,2018,Dragon Print,14,Dry,
+15_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,,Raw Puerh,2007,Chu Lan,15,Dry,
+16_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,,Raw Puerh,2006,Zang Xiang,16,Dry,
+17_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,,Raw Puerh,2023,Chun Hui,17,Dry,
+18_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Longrun,,Raw Puerh,2020,Xiang Zhu Qing,18,Dry,
+19_unk_H2O,,unk_H2O,,Longrun,,unk,2005,Ru Yi,19,Dry,
+20_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Longrun,,Ripe Puerh,2013,Chun Hui,20,Dry,
+21_Green_H2O,,Green_H2O,,Longrun,Somewhere Yunnan,Green,2020,Qing Xue,21,Dry,
+22_Black_H2O,,Black_H2O,,Longrun,LongRun,Black,2023,,22,Dry,Year unknown
+23_Red_tea_H2O,,Red_tea_H2O,,Nan Nuo,Nan Nuo,Red,2023,,23,Dry/Humid/idk,Locally sourced
+24_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Nan Nuo,Nan Nuo,Raw Puerh,2024,,24,Dry/Humid/idk,Locally sourced
+25_White_H2O,,White_H2O,,Nan Nuo,Nan Nuo,White,2024,,25,Dry/Humid/idk,Locally sourced
+26_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Dad,Menghai,Ripe Puerh,2013,,26,Dry,
+27_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Dad,Menghai,Raw Puerh,2019,,27,Dry,
+28_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Dad,Bing Dao,Raw Puerh,2016,,28,Dry,Expensive
+29_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,Dad,,Ripe Puerh,2006,,29,Dry,Location unknown
+30_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Dad,Xi Gui,Raw Puerh,2020,,30,Dry,
+31_Yan_Cha_H2O,,Yan_Cha_H2O,,Dad,Wu Yi,Yan Cha,2009,,31,Dry,
+32_Yan_Cha_H2O,,Yan_Cha_H2O,,Dad,Dan Cong,Yan Cha,2023,,32,Dry,
+33_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Dad,,Raw Puerh,2018,,33,Dry,
+34_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Dad,Yiwu,Raw Puerh,2007,,34,Dry,
+35_Raw_Puerh_H2O,,Raw_Puerh_H2O,,,Bada,Raw Puerh,2014,,35,Dry,
+36_Raw_Puerh_H2O,,Raw_Puerh_H2O,,Dad,unk,Raw Puerh,2004,proust,36,unk,
+37_Ripe_Puerh_H2O,,Ripe_Puerh_H2O,,unk,unk,Ripe Puerh,unk,unk,37,unk,
