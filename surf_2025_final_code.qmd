@@ -24,11 +24,7 @@ screen_influence <- function(d) {
   lm_tmp <- try(lm(log_abundance ~ age + type + solvent, data = d), silent = TRUE)
   if (!inherits(lm_tmp, "try-error")) {
     cd <- cooks.distance(lm_tmp)
-    # Get the rows that were actually used in the model
-    model_rows <- as.numeric(names(cd))  # row indices from model
-    # Filter d to only those rows, then apply Cook's distance filter
-    d <- d[model_rows, , drop = FALSE]
-    d <- d[cd < (4 / length(cd)), , drop = FALSE]  # use length(cd) instead of nrow(d)
+    d  <- d[cd < (4 / nrow(d)), , drop = FALSE]  # drop highly influential rows
   }
   d
 }
@@ -54,7 +50,7 @@ forest_top <- function(results_tbl, term_pattern, n = 10, ttl, ylab, sig_color =
 # Load and generate
 
 
-df_raw <- read.csv("tidy_ms_peak_table.csv", stringsAsFactors = FALSE) 
+df_raw <- read.csv("tidy_ms_peak_table_copy.csv", stringsAsFactors = FALSE) 
 df <-  df_raw %>% tidyr::drop_na(abundance, year, type, solvent) %>%
   mutate(
     year      = as.numeric(year),
@@ -70,7 +66,7 @@ df <-  df_raw %>% tidyr::drop_na(abundance, year, type, solvent) %>%
   filter(is.finite(abundance), abundance > 0)
 
 # Set reference levels BEFORE modeling
-if ("Green" %in% levels(df$type))    df$type    <- relevel(df$type, ref = "Green")
+if ("Raw Puerh" %in% levels(df$type))    df$type    <- relevel(df$type, ref = "Raw Puerh")
 if ("H2O" %in% levels(df$solvent))       df$solvent <- relevel(df$solvent, ref = "H2O")
 
 ```
@@ -123,9 +119,6 @@ abline(h = 0, col = "red")
 # Heteroskedasticity test
 bptest(model_lm)
 
-#| fig-width: 10
-#| fig-height: 8
-
 # Full log-linear with summary, VIF, and diagnostics plots
 model_full <- model_lm
 summary(model_full)
@@ -143,7 +136,7 @@ abline(h = 4/length(cooksd), col = "red", lty = 2)
 # Studentized residual & leverage flags
 res <- rstudent(model_full)
 lev <- hatvalues(model_full)
-problem_points <- which(abs(res) > 3 & lev > 2 * mean(lev)) # consider cooks distance vs this, figure it out cuz this oen right nwo doesnt use cook distance 
+problem_points <- which(abs(res) > 3 & lev > 2 * mean(lev)) 
 
 # Cleaned model (for sensitivity)
 df_clean <- df[-problem_points, , drop = FALSE]
@@ -151,10 +144,12 @@ model_clean <- lm(log(abundance) ~ age + type + solvent, data = df_clean)
 list(original = summary(model_full)$coef,
      cleaned  = summary(model_clean)$coef)
 
-# R-squareds and CIs # do this using mdoel_clean not model_full
+# R-squareds and CIs 
 c(summary(model_full)$r.squared, summary(model_full)$adj.r.squared)
 confint(model_full, level = 0.95)
 
+c(summary(model_clean)$r.squared, summary(model_clean)$adj.r.squared)
+confint(model_clean, level = 0.95)
 ```
 
 Now we start our per compound fitter
@@ -266,6 +261,9 @@ ks_results <- map_df(combinations, function(pair) {
 cat("\nKS tests (pairwise tea types), sorted by raw p-value:\n")
 print(ks_results)
 
+
+
+
 ```
 
 ```{r}
@@ -337,7 +335,7 @@ results_1 <- results_1 %>%
 # Forest plots (top 10 by smallest FDR p-value)
 forest_top(results_1, "^age$",    10, "Top 10: Age Effect (95% CI)",           "Fold-change per year",       "red")
 forest_top(results_1, "^solvent", 10, "Top 10: Solvent Effect (95% CI)",       "Fold-change",                "blue")
-forest_top(results_1, "^type",    10, "Top 10: Tea Type Effects (95% CI)",     "Fold-change vs Green",   "darkgreen")
+forest_top(results_1, "^type",    10, "Top 10: Tea Type Effects (95% CI)",     "Fold-change vs Raw Puerh",   "darkgreen")
 
 ```
 
@@ -629,3 +627,72 @@ print(ci_table_sig)
 # Save to CSV
 write.csv(ci_table, "results_with_CI.csv", row.names = FALSE)
 ```
+
+```{r}
+# Fitted line plots for FDR-significant compounds
+PDF_FILE <- "fdr_significant_compound_plots.pdf"
+PAGE_WIDTH  <- 8.5
+PAGE_HEIGHT <- 6.0
+
+# Get FDR-significant compounds
+fdr_compounds <- unique(fdr_sig$Compound)
+
+# Take first 10 or specify how many you want
+selected_compounds <- head(fdr_compounds, 10)
+
+pdf(PDF_FILE, width = PAGE_WIDTH, height = PAGE_HEIGHT)
+for (cmp in selected_compounds) {
+  d <- df %>% filter(Compound == cmp)
+  if (!has_enough_variation(d)) next
+  d <- screen_influence(d)
+  if (!has_enough_variation(d)) next
+  d$type <- droplevels(d$type); d$solvent <- droplevels(d$solvent)
+
+  pred_df <- make_pred_df(d)
+  if (is.null(pred_df) || nrow(pred_df) == 0) next
+
+  p <- ggplot() +
+    geom_ribbon(data = pred_df, aes(x = age, ymin = lower_resp, ymax = upper_resp, fill = type), alpha = 0.25) +
+    geom_line(data = pred_df, aes(x = age, y = fit_resp, color = type), linewidth = 1) +
+    geom_point(data = d, aes(x = age, y = abundance, color = type), alpha = 0.6, size = 1.4) +
+    facet_wrap(~ solvent, scales = "free_y") +
+    labs(title = paste0("Abundance vs Age for Compound ", cmp, "\n(Type & Solvent, log-transformed model)"),
+         x = "Age", y = "Abundance",
+         color = "type", fill = "type") +
+    theme_minimal() +
+    theme(legend.position = "right", plot.title = element_text(face = "bold"))
+  print(p)
+}
+dev.off()
+cat("Saved FDR-significant compound plots to: ", PDF_FILE, "\n")
+```
+
+
+$$
+E[\ln(\text{abundance}_i)]
+= \beta_0
++ \beta_1\, \text{age}_i
++ \beta_2\, \text{type}_i
++ \beta_3\, \text{solvent}_i.
+$$
+
+$$
+\ln\!\bigl(E[\text{abundance}_i]\bigr)
+= \beta_0
++ \beta_1\, \text{age}_i
++ \beta_2\, \text{type}_i
++ \beta_3\, \text{solvent}_i.
+$$
+
+\$\$\\log(\\text{abundance}\_i)= \\beta_0+ \\beta_1\\, \\text{age}\_i+ \\beta\_{\\text{type}}(\\text{type}\_i)+ \\beta\_{\\text{solvent}}(\\text{solvent}\_i)+ \\gamma\_{\\text{type}}(\\text{age}\_i,\\text{type}\_i)+ \\gamma\_{\\text{solvent}}(\\text{age}\_i,\\text{solvent}\_i)+ u_i .\$\$
+
+$$
+\log(\text{abundance}_i)
+= \beta_0
++ \beta_1\, \text{age}_i
++ \beta_{\text{type}}(\text{type}_i)
++ \beta_{\text{solvent}}(\text{solvent}_i)
++ \gamma_{\text{type}}(\text{age}_i,\text{type}_i)
++ \gamma_{\text{solvent}}(\text{age}_i,\text{solvent}_i)
++ u_i .
+$$
