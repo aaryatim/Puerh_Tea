@@ -1,7 +1,6 @@
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-from upsetplot import UpSet
 
 # Read the raw GNPS2 file
 print("Reading raw GNPS2 file...")
@@ -76,11 +75,14 @@ df_stats = pd.read_csv('results_with_CI.csv')
 print(f"Stats file: {len(df_stats)} rows loaded")
 
 # Define the factors we care about (excluding Intercept)
-factors = ['age', 'typeRipe Puerh','typeRaw Puerh', 'typeYan Cha', 'solventMeOH', 
-           'typeBlack', 'typeRed','typeWhite']
+# red -> black, yan cha -> oolong
+factors = ['age', 'typeRipe Puerh','typeRaw Puerh', 'typeOolong', 'solventMeOH', 
+           'typeBlack', 'typeWhite']
+# ripe vs raw: network column only, not in jaccard
+contrasts = ['ripe_vs_raw']
 
 # Initialize new columns with empty strings (for coefficient values)
-for factor in factors:
+for factor in factors + contrasts:
     df_result[f'{factor}_coef'] = ''
 
 # Initialize special columns
@@ -117,7 +119,7 @@ for compound in df_stats['Compound'].unique():
         if term == '(Intercept)':
             continue
 
-        if term not in factors:
+        if term not in factors + contrasts:
             continue
         
         # Check if significant at p < 0.05
@@ -197,75 +199,9 @@ print(sample_df.to_string(index=False))
 
 
 
-# Create UpSet plots and correlation analysis
-print("\nCreating UpSet plots.")
-# Define factors to exclude from the reduced UpSet plot
+# Factors for the Jaccard similarity matrix
 exclude_factors = ['solventMeOH']  # Add any factors you want to exclude here
-
-# full upset plot (all factors)
-print("\nCreating FULL UpSet plot with all factors...")
-upset_data_full = pd.DataFrame(index=df_result.index)
-
-# Add binary columns for each factor
-for factor in factors:
-    coef_col = f'{factor}_coef'
-    if coef_col in df_result.columns:
-        upset_data_full[factor] = (df_result[coef_col] != '').astype(int)
-
-# Only include rows that have at least one significant factor
-upset_data_full_filtered = upset_data_full[upset_data_full.sum(axis=1) > 0]
-
-print(f"Full UpSet plot: {len(upset_data_full_filtered)} features that are significant in at least one factor")
-
-# Convert to format needed by upsetplot
-upset_series_full = upset_data_full_filtered.set_index(factors).sum(axis=1)
-
-# Create the full UpSet plot
-fig = plt.figure(figsize=(14, 8))
-upset = UpSet(upset_series_full, 
-              subset_size='count',
-              show_counts=True,
-              sort_by='cardinality',
-              sort_categories_by='cardinality')
-upset.plot(fig=fig)
-plt.suptitle('Overlap of Significant Features Across ALL Factors', fontsize=16, y=0.98)
-plt.tight_layout()
-plt.savefig('upset_plot_significant_features_FULL.png', dpi=300, bbox_inches='tight')
-print("Saved: upset_plot_significant_features_FULL.png")
-plt.close()
-
-# reduced (excluding specified factors)
 upset_factors = [f for f in factors if f not in exclude_factors]
-
-upset_data_reduced = pd.DataFrame(index=df_result.index)
-
-# Add binary columns for non-excluded factors
-for factor in upset_factors:
-    coef_col = f'{factor}_coef'
-    if coef_col in df_result.columns:
-        upset_data_reduced[factor] = (df_result[coef_col] != '').astype(int)
-
-# Only include rows that have at least one significant factor
-upset_data_reduced_filtered = upset_data_reduced[upset_data_reduced.sum(axis=1) > 0]
-
-
-# Convert to format needed by upsetplot
-upset_series_reduced = upset_data_reduced_filtered.set_index(upset_factors).sum(axis=1)
-
-# Create the reduced UpSet plot
-fig = plt.figure(figsize=(14, 8))
-upset = UpSet(upset_series_reduced, 
-              subset_size='count',
-              show_counts=True,
-              sort_by='cardinality',
-              sort_categories_by='cardinality')
-upset.plot(fig=fig)
-plt.suptitle(f'Overlap of Significant Features (Excluding: {", ".join(exclude_factors)})', 
-             fontsize=16, y=0.98)
-plt.tight_layout()
-plt.savefig('upset_plot_significant_features_REDUCED.png', dpi=300, bbox_inches='tight')
-print("Saved: upset_plot_significant_features_REDUCED.png")
-plt.close()
 
 
 # Create Jaccard similarity matrix

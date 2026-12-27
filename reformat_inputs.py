@@ -195,7 +195,9 @@ def convert_to_tidy(df, output_file):
                 'year': year,
                 'type': tea_type,
                 'solvent': solvent,
-                'abundance': float(abundance)
+                'abundance': float(abundance),
+                # tea number, for the random intercept
+                'sample_id': parse_sample_name(sample)['sample_id']
             })
     
     # Create dataframe
@@ -206,6 +208,8 @@ def convert_to_tidy(df, output_file):
 
 def main():
     input_file = "240903_teadata_filtered.csv"
+    if not Path(input_file).exists():
+        input_file = str(Path("mpact_files") / input_file)
     metadata_file = "extractmetadata.csv"
     output_averaged = "240903_teadata_averaged_with_year.csv"
     output_tidy = "tidy_ms_peak_table.csv"
