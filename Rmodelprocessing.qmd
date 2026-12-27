@@ -8,30 +8,18 @@ editor: visual
 #Loading libraries
 # Setup
 library(dplyr); library(purrr); library(broom); library(ggplot2)
-library(tidyr); library(stringr); library(sandwich); library(lmtest)
+library(tidyr); library(stringr); library(lmtest)
 library(tibble); library(pheatmap); library(car); library(mgcv)
 
 # ---- Helpers reused everywhere ----
-has_enough_variation <- function(d) {
-  nrow(d) >= 10 &&
-    dplyr::n_distinct(d$type)    >= 2 &&
-    dplyr::n_distinct(d$solvent) >= 2 &&
-    dplyr::n_distinct(d$age)     >= 2
-}
+# model functions in feature_models.R
+source("feature_models.R")
 
-screen_influence <- function(d) {
-  d$log_abundance <- log(d$abundance)
-  lm_tmp <- try(lm(log_abundance ~ age + type + solvent, data = d), silent = TRUE)
-  if (!inherits(lm_tmp, "try-error")) {
-    cd <- cooks.distance(lm_tmp)
-    # Get the rows that were actually used in the model
-    model_rows <- as.numeric(names(cd))  # row indices from model
-    # Filter d to only those rows, then apply Cook's distance filter
-    d <- d[model_rows, , drop = FALSE]
-    d <- d[cd < (4 / length(cd)), , drop = FALSE]  # use length(cd) instead of nrow(d)
-  }
-  d
-}
+# tea type colours (Okabe-Ito)
+TEA_TYPE_COLORS <- c("Raw Puerh" = "#D55E00", "Ripe Puerh" = "#CC79A7", "Black" = "#000000",
+                     "Green" = "#009E73", "Oolong" = "#56B4E9", "White" = "#F0E442")
+TEA_BOX_OUTLINES <- setNames(ifelse(names(TEA_TYPE_COLORS) == "Black", "grey75", "grey20"),
+                             names(TEA_TYPE_COLORS))
 
 # Forest plot generator (parameterized)
 forest_top <- function(results_tbl, term_pattern, n = 10, ttl, ylab, sig_color = "red") {
@@ -60,12 +48,14 @@ df <-  df_raw %>% tidyr::drop_na(abundance, year, type, solvent) %>%
     year      = as.numeric(year),
     abundance = as.numeric(abundance),
     type      = trimws(type),
+    type      = dplyr::recode(type, "Red" = "Black", "Yan Cha" = "Oolong"),  # merged tea types
     solvent   = trimws(solvent),
     type      = na_if(type, "NA"),
     solvent   = na_if(solvent, "NA"),
     type      = factor(type),
     solvent   = factor(solvent),
-    age       = 2025 - year
+    age       = 2025 - year,
+    tea       = factor(sample_id)  # random intercept per tea
   ) %>%
   filter(is.finite(abundance), abundance > 0)
 
@@ -146,7 +136,7 @@ lev <- hatvalues(model_full)
 problem_points <- which(abs(res) > 3 & lev > 2 * mean(lev)) 
 
 # Cleaned model (for sensitivity)
-df_clean <- df[-problem_points, , drop = FALSE]
+df_clean <- df[!(rownames(df) %in% names(problem_points)), , drop = FALSE]
 model_clean <- lm(log(abundance) ~ age + type + solvent, data = df_clean)
 list(original = summary(model_full)$coef,
      cleaned  = summary(model_clean)$coef)
@@ -161,26 +151,8 @@ Now we start our per compound fitter
 
 ```{r}
 
-# Per-compound linear log model
+# log(abundance) ~ age + type + solvent + (1 | tea), after the Cook's distance screen
 
-fit_one_compound <- function(d) {
-  if (!has_enough_variation(d)) return(NULL)
-  d <- screen_influence(d)
-  if (!has_enough_variation(d)) return(NULL)
-
-  fit <- try(lm(log_abundance ~ age + type + solvent, data = d), silent = TRUE)
-  if (inherits(fit, "try-error")) return(NULL)
-
-  ct <- coef(summary(fit))
-  tibble(
-    term      = rownames(ct),
-    estimate  = ct[, "Estimate"],
-    std.error = ct[, "Std. Error"],
-    statistic = ct[, "t value"],
-    p.value   = ct[, "Pr(>|t|)"]
-  )
-}
-  
 # number of observations left
 # Re-run the filtering to count
 obs_count <- df %>%
@@ -198,28 +170,15 @@ cat("Total observations after all filtering:", sum(obs_count$n_obs), "\n")
 cat("Mean observations per compound:", mean(obs_count$n_obs), "\n")
 print(obs_count)
 
-# Per compound FDR 
+# FDR: Benjamini-Hochberg across compounds, separately for each term
 
-# Build `results` by fitting each compound
-results <- df %>%
-  dplyr::group_by(Compound) %>%
-  dplyr::group_map(~{
-    res <- fit_one_compound(.x)
-    if (is.null(res)) return(NULL)
-    dplyr::mutate(res, Compound = .y$Compound)
-  }, .keep = TRUE) %>%
-  dplyr::bind_rows()
-  
-results <- results %>%
-  dplyr::group_by(Compound) %>%
-  dplyr::mutate(
-    fdr_pvalue = p.adjust(p.value, method = "BH")  # per-compound BH/FDR
-  ) %>%
-  dplyr::ungroup()
+# fit each compound; derived terms (ripe_vs_raw, overall_type) kept apart
+all_results <- fit_all_features(df) %>% tibble::as_tibble()
+results <- all_results %>% dplyr::filter(!term %in% DERIVED_TERMS)
 
-# The rest can stay the same, now referencing fdr_pvalue (which is per-compound)
 raw_sig <- results %>% dplyr::filter(p.value < 0.05)
 fdr_sig <- results %>% dplyr::filter(fdr_pvalue < 0.05)
+fdr_compounds <- unique(fdr_sig$Compound)
 
 # Save FDR results for later use in per compound exports
 saveRDS(fdr_sig, "fdr_sig.rds")
@@ -232,7 +191,7 @@ both_sig <- results %>%
   dplyr::ungroup()
 
 lost_after_fdr <- setdiff(unique(raw_sig$Compound), unique(fdr_sig$Compound))
-cat("Number of compounds significant in raw but not in per-compound FDR: ",
+cat("Number of compounds significant in raw but not after FDR: ",
     length(lost_after_fdr), "\n", sep = "")
 
 # Mean abundance summaries (unchanged)
@@ -240,7 +199,6 @@ avg_abundance_all <- df %>%
   dplyr::group_by(Compound) %>%
   dplyr::summarise(mean_abundance = mean(abundance, na.rm = TRUE), .groups = "drop")
 
-fdr_compounds <- unique(fdr_sig$Compound)
 avg_abundance_fdr <- avg_abundance_all %>% filter(Compound %in% fdr_compounds)
 
 # Histogram (all)
@@ -287,7 +245,9 @@ ggplot(avg_abundance_fdr, aes(x = log10(mean_abundance))) +
 
 # Boxplots by type and solvent (FDR compounds)
 ggplot(df_fdr, aes(x = type, y = log10(abundance), fill = type)) +
-  geom_boxplot(outlier.alpha = 0.3) +
+  geom_boxplot(aes(colour = type), outlier.alpha = 0.3) +
+  scale_fill_manual(values = TEA_TYPE_COLORS) +
+  scale_colour_manual(values = TEA_BOX_OUTLINES, guide = "none") +
   labs(title = "Distribution of log10(Abundance) by Tea Type (FDR-Significant)",
        y = "log10(Abundance)") +
   theme_minimal() +
@@ -304,6 +264,7 @@ ggplot(df_fdr, aes(x = solvent, y = log10(abundance), fill = solvent)) +
 ggplot(df_fdr, aes(x = age, y = log10(abundance), color = type)) +
   geom_point(alpha = 0.4) +
   geom_smooth(method = "lm", se = FALSE) +
+  scale_color_manual(values = TEA_TYPE_COLORS) +
   labs(title = "log10(Abundance) vs Age (FDR-Significant Compounds)") +
   theme_minimal()
 
@@ -328,12 +289,11 @@ results_1 <- results
 
 # Wald 95% CI on link scale + fold-change conversion
 alpha <- 0.05
-zcrit  <- qnorm(1 - alpha/2)
 
 results_1 <- results_1 %>%
   mutate(
-    ci_low_link  = estimate - zcrit * std.error,
-    ci_high_link = estimate + zcrit * std.error,
+    ci_low_link  = estimate - qt(1 - alpha/2, df) * std.error,
+    ci_high_link = estimate + qt(1 - alpha/2, df) * std.error,
     fold_est     = exp(estimate),
     fold_ci_low  = exp(ci_low_link),
     fold_ci_high = exp(ci_high_link)
@@ -602,12 +562,11 @@ max(df$year)
 # Confidence Interval
 # Add confidence intervals to results
 alpha <- 0.05
-zcrit <- qnorm(1 - alpha/2)  # approximately 1.96
 
 results <- results %>%
   mutate(
-    ci_low_link  = estimate - zcrit * std.error,      # Lower CI on log scale
-    ci_high_link = estimate + zcrit * std.error,      # Upper CI on log scale
+    ci_low_link  = estimate - qt(1 - alpha/2, df) * std.error,  # Lower CI on log scale
+    ci_high_link = estimate + qt(1 - alpha/2, df) * std.error,  # Upper CI on log scale
     fold_est     = exp(estimate),                     # Fold-change estimate
     fold_ci_low  = exp(ci_low_link),                  # Lower CI as fold-change
     fold_ci_high = exp(ci_high_link)                  # Upper CI as fold-change
@@ -631,6 +590,17 @@ ci_table_sig <- results %>%
 
 print(ci_table_sig)
 
+# add ripe vs raw rows (for the ripe vs raw network)
+ci_table <- bind_rows(ci_table, all_results %>%
+  filter(term == "ripe_vs_raw") %>%
+  mutate(
+    fold_est     = exp(estimate),
+    fold_ci_low  = exp(estimate - qt(1 - alpha/2, df) * std.error),
+    fold_ci_high = exp(estimate + qt(1 - alpha/2, df) * std.error),
+    `95% CI` = paste0("[", round(fold_ci_low, 3), ", ", round(fold_ci_high, 3), "]")
+  ) %>%
+  select(all_of(names(ci_table))))
+
 # Save to CSV
 write.csv(ci_table, "results_with_CI.csv", row.names = FALSE)
 ```
@@ -653,15 +623,7 @@ TYPE_FILTER <- c("Raw Puerh", "Ripe Puerh", "Green")
 FILTER_CSV <- "heatmap_gnps_stats_filtered.csv"  
 
 # Define consistent colors for tea types
-TYPE_COLORS <- c(
-  "Raw Puerh" = "#9370DB",   # Purple
-  "Ripe Puerh" = "#FF8C00",  # Orange
-  "Green" = "#228B22",       # Green
-  "Black" = "#8B4513",       # Brown
-  "Red" = "#DC143C",         # Crimson
-  "White" = "#D3D3D3",       # Light Gray
-  "Yan Cha" = "#4682B4"      # Steel Blue
-)
+TYPE_COLORS <- TEA_TYPE_COLORS
 
 # ================================
 
@@ -690,9 +652,10 @@ if (!exists("df")) {
     mutate(
       year = as.numeric(year),
       abundance = as.numeric(abundance),
-      type = factor(trimws(type)),
+      type = factor(dplyr::recode(trimws(type), "Red" = "Black", "Yan Cha" = "Oolong")),
       solvent = factor(trimws(solvent)),
-      age = 2025 - year
+      age = 2025 - year,
+      tea = factor(sample_id)
     ) %>%
     filter(is.finite(abundance), abundance > 0)
 }
@@ -853,20 +816,12 @@ SOLVENT_FILTER <- "H2O"  # Options: "H2O", "MeOH", NULL
 
 # Set to vector of type groups to include, or NULL for all types
 # Ex: c("Raw Puerh", "Green") or c("Sample") or NULL
-TYPE_FILTER <- c("Raw Puerh", "Ripe Puerh", "Green", "Red", "White", "Black", "Yan Cha")
+TYPE_FILTER <- c("Raw Puerh", "Ripe Puerh", "Green", "White", "Black", "Oolong")
 
 # CSV file containing compounds to plot (set to NULL to plot all FDR-significant compounds)
 FILTER_CSV <- "heatmap_gnps_stats_filtered.csv"  
 
-TYPE_COLORS <- c(
-  "Raw Puerh" = "#9370DB",   # Purple
-  "Ripe Puerh" = "#FF8C00",  # Orange
-  "Green" = "#228B22",       # Green
-  "Black" = "#8B4513",       # Brown
-  "Red" = "#DC143C",         # Crimson
-  "White" = "#D3D3D3",       # Light Gray
-  "Yan Cha" = "#4682B4"      # Steel Blue
-)
+TYPE_COLORS <- TEA_TYPE_COLORS
 
 # ================================
 
@@ -895,9 +850,10 @@ if (!exists("df")) {
     mutate(
       year = as.numeric(year),
       abundance = as.numeric(abundance),
-      type = factor(trimws(type)),
+      type = factor(dplyr::recode(trimws(type), "Red" = "Black", "Yan Cha" = "Oolong")),
       solvent = factor(trimws(solvent)),
-      age = 2025 - year
+      age = 2025 - year,
+      tea = factor(sample_id)
     ) %>%
     filter(is.finite(abundance), abundance > 0)
 }
